@@ -1,0 +1,42 @@
+{
+	"name": "ripple",
+	"version": "0.1.0",
+	"private": true,
+	"scripts": {
+		"dev": "next dev --turbopack",
+		"build": "next build",
+		"start": "next start",
+		"lint": "next lint",
+		"db:generate": "prisma generate",
+		"db:push": "prisma db push",
+		"db:studio": "prisma studio",
+		"db:migrate": "prisma migrate dev"
+	},
+	"dependencies": {
+		"@prisma/client": "^6.0.0",
+		"better-sqlite3": "^12.2.0",
+		"next": "^16.0.0",
+		"ollama": "^0.6.0",
+		"pg": "^8.16.3",
+		"react": "^19.1.1",
+		"react-dom": "^19.1.1"
+	},
+	"devDependencies": {
+		"@tailwindcss/postcss": "^4.1.12",
+		"@types/node": "^24.3.0",
+		"@types/react": "^19.1.10",
+		"@types/react-dom": "^19.1.7",
+		"autoprefixer": "^10.4.21",
+		"postcss": "^8.5.6",
+		"prisma": "^6.0.0",
+		"tailwindcss": "^4.1.12",
+		"typescript": "^5.9.2"
+	},
+	"allowScripts": {
+		"better-sqlite3": true,
+		"sharp@0.34.5": true,
+		"@prisma/client@6.19.3": true,
+		"@prisma/engines@6.19.3": true,
+		"prisma@6.19.3": true
+	}
+}

@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@layer base {
+	* {
+		margin: 0;
+		padding: 0;
+		box-sizing: border-box;
+	}
+
+	html,
+	body {
+		height: 100%;
+	}
+
+	body {
+		font-family: "Montserrat", sans-serif;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		background: #e9e8e2;
+	}
+
+	::-webkit-scrollbar {
+		width: 4px;
+		height: 4px;
+	}
+
+	::-webkit-scrollbar-track {
+		background: transparent;
+	}
+
+	::-webkit-scrollbar-thumb {
+		background: rgba(35, 36, 31, 0.2);
+		border-radius: 2px;
+	}
+
+	::-webkit-scrollbar-thumb:hover {
+		background: rgba(35, 36, 31, 0.3);
+	}
+}
+
+@layer utilities {
+	.animation-delay-1 {
+		animation-delay: 1.4s;
+	}
+	.animation-delay-2 {
+		animation-delay: 2.8s;
+	}
+}

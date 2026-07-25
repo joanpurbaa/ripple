@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Simulation {
+  id          String   @id @default(cuid())
+  title       String
+  action      String
+  timelineKey String
+  timeline    String
+  summary     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  entities    Entity[]
+  connections Connection[]
+  
+  @@index([createdAt])
+}
+
+model Entity {
+  id           String   @id @default(cuid())
+  entityKey    String
+  name         String
+  relationship String
+  emotion      String
+  impactScore  Int
+  delay        String
+  reasoning    String
+  futureEffect String
+  confidence   Int
+  
+  simulationId String
+  simulation   Simulation @relation(fields: [simulationId], references: [id], onDelete: Cascade)
+  
+  @@index([simulationId])
+}
+
+model Connection {
+  id        String @id @default(cuid())
+  fromKey   String
+  toKey     String
+  reason    String
+  
+  simulationId String
+  simulation   Simulation @relation(fields: [simulationId], references: [id], onDelete: Cascade)
+  
+  @@index([simulationId])
+}
