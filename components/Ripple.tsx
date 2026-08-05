@@ -1,3 +1,5 @@
+"use client";
+
 import { useState, useRef, useEffect, useCallback } from "react";
 
 interface UiEntity {
@@ -175,17 +177,28 @@ export default function Ripple() {
 		h: 640,
 		cx: 320,
 		cy: 320,
-		minR: 78,
-		maxR: 280,
+		minR: 110,
+		maxR: 260,
 	});
 
 	const canvasRef = useRef<HTMLDivElement>(null);
 	const nodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
 	const lineRefs = useRef<Record<string, SVGLineElement | null>>({});
+	// `angle` = posisi yang benar-benar ditampilkan saat ini (dianimasikan tiap frame).
+	// `targetAngle` = slot yang "seharusnya" ditempati node ini berdasarkan jumlah
+	// entitas SEKARANG. Keduanya dipisah supaya saat entitas baru muncul (streaming)
+	// dan slot dihitung ulang, node lama tidak meloncat — dia mengalir pelan-pelan
+	// dari `angle` menuju `targetAngle` yang baru.
 	const anglesRef = useRef<
 		Record<
 			string,
-			{ angle: number; speed: number; phase: number; radiusOffset: number }
+			{
+				angle: number;
+				targetAngle: number;
+				speed: number;
+				phase: number;
+				radiusOffset: number;
+			}
 		>
 	>({});
 	const hoveredIdRef = useRef<string | null>(null);
@@ -226,8 +239,8 @@ export default function Ripple() {
 				h,
 				cx: w / 2,
 				cy: h / 2,
-				minR: Math.max(56, w * 0.13),
-				maxR: Math.max(120, w * 0.46),
+				minR: Math.max(100, w * 0.2),
+				maxR: Math.max(220, w * 0.44),
 			});
 		};
 		measure();
@@ -242,27 +255,37 @@ export default function Ripple() {
 		[dims],
 	);
 
+	// Menata ulang SEMUA node (bukan cuma yang baru) setiap kali jumlah entitas
+	// berubah — inilah yang menghilangkan tabrakan/tumpang-tindih saat streaming.
+	// Node yang sudah ada di kanvas hanya diberi target slot baru (lewat jalur
+	// sudut terpendek); posisi tampilannya akan mengejar target itu secara halus
+	// di dalam loop animasi di bawah, bukan meloncat instan.
 	useEffect(() => {
 		if (!simulation) return;
 		const total = Math.max(simulation.entities.length, 1);
 		const step = (Math.PI * 2) / total;
 		simulation.entities.forEach((e, i) => {
-			if (anglesRef.current[e.id]) return;
 			const h = hashStr(e.id);
-			// jitter dibatasi maks ~30% dari jarak antar-node, jadi node
-			// tidak pernah bisa "lompat" nabrak node di sebelahnya
-			const jitter = ((h % 100) / 100 - 0.5) * step * 0.6;
-			// selingi radius sedikit (ring genap/ganjil) supaya node dengan
-			// impact_score mirip tidak duduk persis di lingkaran yang sama
-			const ringOffset = (h % 2 === 0 ? 1 : -1) * (10 + (h % 3) * 6);
-			anglesRef.current[e.id] = {
-				angle: i * step + jitter,
-				speed: (0.15 + ((h >> 3) % 10) * 0.03) * (h % 2 === 0 ? 1 : -1),
-				phase: ((h % 1000) / 1000) * Math.PI * 2,
-				radiusOffset: ringOffset,
-			};
+			const ringOffset = ((i % 3) - 1) * 35 + ((h % 5) - 2) * 8;
+			const slotAngle = i * step;
+			const existing = anglesRef.current[e.id];
+
+			if (existing) {
+				const diff = slotAngle - existing.targetAngle;
+				const wrapped = Math.atan2(Math.sin(diff), Math.cos(diff));
+				existing.targetAngle += wrapped;
+				existing.radiusOffset = ringOffset;
+			} else {
+				anglesRef.current[e.id] = {
+					angle: slotAngle,
+					targetAngle: slotAngle,
+					speed: (0.15 + ((h >> 3) % 10) * 0.03) * (h % 2 === 0 ? 1 : -1),
+					phase: ((h % 1000) / 1000) * Math.PI * 2,
+					radiusOffset: ringOffset,
+				};
+			}
 		});
-	}, [simulation]);
+	}, [simulation?.entities.length, simulation?.id]);
 
 	useEffect(() => {
 		let raf: number;
@@ -276,10 +299,20 @@ export default function Ripple() {
 				sim.entities.forEach((e) => {
 					const a = anglesRef.current[e.id];
 					if (!a) return;
+
 					if (hoveredIdRef.current !== e.id) {
-						a.angle += 0.00016 * a.speed * speedMul;
+						// Rotasi lambat & terus-menerus diterapkan ke target, bukan ke
+						// posisi tampilan — supaya tetap mulus walau target baru saja
+						// dihitung ulang karena ada entitas baru masuk.
+						a.targetAngle += 0.00016 * a.speed * speedMul;
 					}
-					// SESUDAH
+
+					// Easing menuju target lewat jalur sudut terpendek — ini yang
+					// membuat node "mengalir" rapi ke slot barunya, bukan bertabrakan.
+					const diff = a.targetAngle - a.angle;
+					const wrapped = Math.atan2(Math.sin(diff), Math.cos(diff));
+					a.angle += wrapped * 0.07;
+
 					const breathe = Math.sin(timestamp / 1400 + a.phase) * breatheAmp;
 					const r = radiusFor(e.impactScore) + breathe + (a.radiusOffset || 0);
 					const bob = Math.sin(timestamp / 1900 + a.phase * 1.3) * bobAmp;
@@ -388,7 +421,7 @@ export default function Ripple() {
 			const res = await fetch("/api/simulate", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action: trimmed, timelineLabel }),
+				body: JSON.stringify({ action: trimmed, timelineLabel, stream: true }),
 				signal: controller.signal,
 			});
 			clearTimeout(timeoutId);
@@ -623,8 +656,8 @@ export default function Ripple() {
 									y1={dims.cy}
 									x2={dims.cx}
 									y2={dims.cy}
-									className={`stroke-[#23241f] stroke-opacity-[0.14] stroke-[1px] transition-opacity duration-250 ${
-										hoveredId === e.id ? "stroke-[#3F6E5F] stroke-opacity-55" : ""
+									className={`stroke-[#23241f] stroke-opacity-[0.14] stroke-[1px] transition-opacity duration-[250ms] ${
+										hoveredId === e.id ? "stroke-[#3F6E5F] stroke-opacity-[0.55]" : ""
 									}`}
 								/>
 							))}
@@ -632,8 +665,14 @@ export default function Ripple() {
 
 					{/* Ripple rings */}
 					<div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(63,110,95,0.28)] pointer-events-none animate-[expand_4.2s_ease-out_infinite]" />
-					<div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(63,110,95,0.28)] pointer-events-none animate-[expand_4.2s_ease-out_infinite] animation-delay-1" />
-					<div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(63,110,95,0.28)] pointer-events-none animate-[expand_4.2s_ease-out_infinite] animation-delay-2" />
+					<div
+						className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(63,110,95,0.28)] pointer-events-none animate-[expand_4.2s_ease-out_infinite]"
+						style={{ animationDelay: "1.4s" }}
+					/>
+					<div
+						className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[rgba(63,110,95,0.28)] pointer-events-none animate-[expand_4.2s_ease-out_infinite]"
+						style={{ animationDelay: "2.8s" }}
+					/>
 
 					{/* Center node */}
 					<div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[72px] h-[72px] rounded-full bg-[#23241f] flex items-center justify-center shadow-[0_0_0_1px_#e9e8e2,0_0_0_3px_rgba(35,36,31,0.12),0_10px_24px_rgba(35,36,31,0.22)] z-[3]">
@@ -651,13 +690,13 @@ export default function Ripple() {
 
 					{/* Loading overlay */}
 					<div
-						className={`absolute inset-0 bg-[rgba(233,232,226,0.85)] backdrop-blur-sm flex flex-col items-center justify-center z-[5] rounded-[inherit] transition-opacity duration-400 ${
+						className={`absolute inset-0 bg-[rgba(233,232,226,0.85)] backdrop-blur-sm flex flex-col items-center justify-center z-[5] rounded-[inherit] transition-opacity duration-[400ms] ${
 							isLoading && (!simulation || simulation.entities.length === 0)
 								? "opacity-100 pointer-events-auto"
 								: "opacity-0 pointer-events-none"
 						}`}>
 						<div className="flex flex-col items-center gap-4 max-w-[280px] text-center">
-							<div className="w-10 h-10 border-3 border-[rgba(35,36,31,0.12)] border-t-3 border-t-[#3F6E5F] rounded-full animate-[spin_0.9s_cubic-bezier(0.4,0,0.2,1)_infinite]" />
+							<div className="w-10 h-10 border-[3px] border-[rgba(35,36,31,0.12)] border-t-[3px] border-t-[#3F6E5F] rounded-full animate-[spin_0.9s_cubic-bezier(0.4,0,0.2,1)_infinite]" />
 							<div className="text-[13px] font-semibold text-[#23241f] tracking-[0.02em] min-h-[20px]">
 								{loadingMessage}
 							</div>
@@ -683,7 +722,7 @@ export default function Ripple() {
 									ref={(el) => {
 										nodeRefs.current[e.id] = el;
 									}}
-									className={`absolute left-0 top-0 cursor-pointer transition-opacity duration-900 z-[4] ${
+									className={`absolute left-0 top-0 cursor-pointer transition-opacity duration-[900ms] z-[4] ${
 										isRevealed ? "opacity-100" : "opacity-0"
 									} ${isDim ? "opacity-30" : ""}`}
 									onMouseEnter={() => setHoveredId(e.id)}
@@ -793,7 +832,7 @@ export default function Ripple() {
 						className="flex-1 border-none bg-transparent resize-none text-sm font-medium text-[#23241f] leading-relaxed max-h-[90px] py-2 placeholder:text-[#9a988c] disabled:opacity-50 outline-none"
 					/>
 					<button
-						className={`w-[38px] h-[38px] rounded-[10px] border-none bg-[#23241f] text-[#e9e8e2] flex items-center justify-center cursor-pointer flex-shrink-0 transition-all hover:not(:disabled):bg-[#3F6E5F] disabled:opacity-35 disabled:cursor-default ${
+						className={`w-[38px] h-[38px] rounded-[10px] border-none bg-[#23241f] text-[#e9e8e2] flex items-center justify-center cursor-pointer flex-shrink-0 transition-all hover:bg-[#3F6E5F] disabled:opacity-35 disabled:cursor-default disabled:hover:bg-[#23241f] ${
 							isLoading ? "animate-[spin_0.9s_linear_infinite]" : ""
 						}`}
 						type="submit"
@@ -829,7 +868,7 @@ export default function Ripple() {
 
 			{/* History backdrop */}
 			<div
-				className={`fixed inset-0 bg-[rgba(23,24,20,0.24)] z-20 transition-opacity duration-250 ${
+				className={`fixed inset-0 bg-[rgba(23,24,20,0.24)] z-20 transition-opacity duration-[250ms] ${
 					historyOpen
 						? "opacity-100 pointer-events-auto"
 						: "opacity-0 pointer-events-none"
@@ -839,7 +878,7 @@ export default function Ripple() {
 
 			{/* History panel */}
 			<div
-				className={`fixed left-0 top-0 bottom-0 w-[300px] bg-[#f5f4ee] border-r border-[rgba(35,36,31,0.12)] transition-transform duration-300 ease-[cubic-bezier(.4,0,.2,1)] z-21 p-6 overflow-y-auto ${
+				className={`fixed left-0 top-0 bottom-0 w-[300px] bg-[#f5f4ee] border-r border-[rgba(35,36,31,0.12)] transition-transform duration-300 ease-[cubic-bezier(.4,0,.2,1)] z-[21] p-6 overflow-y-auto ${
 					historyOpen ? "translate-x-0" : "-translate-x-full"
 				}`}>
 				<h3 className="text-[11px] font-bold tracking-[0.14em] uppercase mt-1 mb-4 text-[#9a988c]">
@@ -852,19 +891,18 @@ export default function Ripple() {
 						+ Mulai simulasi baru
 					</button>
 				)}
-				{history.length === 0 && (
-					<div className="text-[12.5px] text-[#9a988c]">Belum ada simulasi.</div>
-				)}
-				{history.map((s) => (
+				{history.map((item) => (
 					<div
-						className="px-3 py-3 rounded-lg cursor-pointer mb-1 transition-all hover:bg-[rgba(35,36,31,0.04)]"
-						key={s.id}
-						onClick={() => loadFromHistory(s)}>
-						<div className="text-[13px] font-semibold text-[#23241f] mb-0.5 leading-relaxed">
-							{s.title}
+						key={item.id}
+						className={`p-3 rounded-lg border border-[rgba(35,36,31,0.1)] bg-white mb-2.5 cursor-pointer transition-all hover:border-[#3F6E5F] ${
+							simulation?.id === item.id ? "border-[#3F6E5F] bg-[#f0f4f2]" : ""
+						}`}
+						onClick={() => loadFromHistory(item)}>
+						<div className="text-xs font-bold text-[#23241f] mb-1 line-clamp-2">
+							{item.title}
 						</div>
-						<div className="text-[10.5px] font-semibold tracking-[0.02em] text-[#9a988c]">
-							{new Date(s.createdAt).toLocaleDateString("id-ID")} · {s.timeline}
+						<div className="text-[10.5px] font-semibold text-[#9a988c]">
+							{item.timeline} · {item.entities.length} terdampak
 						</div>
 					</div>
 				))}
